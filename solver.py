@@ -37,14 +37,8 @@ class wumpusSolver:
         all_w = [z3.Bool(f"w_{x}_{y}") for x in range(w) for y in range(h)]
         self.solver.add(z3.AtMost(*all_w, 1))
 
-        # CURRENTLY USELESS
-        #if EnvironmentMessage.wall.value in sensations:
-        #    wall_pos = adjacent[adventurer.getFacingDirection()]
-        #    self.walls.add(wall_pos)
-
         viable_neighbors = []
         for k, pos in adjacent.items():
-            #if (pos[0] >= 0) and (pos[1] >= 0) and (pos[0] < wrld.shape[1]) and (pos[1] < wrld.shape[0]):
             viable_neighbors.append(pos)
 
         stench_key = f"s_{adventurer.position[0]}_{adventurer.position[1]}"
@@ -173,13 +167,6 @@ class Navigator:
         self.moves_stack = []
         self.moves_counter = 0
         self.is_solved = False
-
-    #def checkInFront(self, adv: Adventurer) -> bool:
-    #    adjacent = adv.getAdjacent()
-    #    next_pos = adjacent[adv.getFacingDirection()]
-    #    no_wall = next_pos not in self.solver.walls
-    #    is_safe = self.solver.isSafe(next_pos)
-    #    return (no_wall and is_safe)
 
     def unrollMovesStack(self) -> None:
         clean_path = []
