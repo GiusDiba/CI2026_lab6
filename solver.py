@@ -1,7 +1,8 @@
-from entities import EnvironmentMessage, MovesEffects, Directions, OppositeDirections
+from entities import EnvironmentMessage, MovesEffects, Directions, OppositeDirections, Adventurer
 from wumpus_world import Map
+from random import choice
 import z3
-
+# TODO: Add condition to shoot the wumpus
 class wumpusSolver:
     solver: z3.Solver
     felt_stench: dict
@@ -9,7 +10,7 @@ class wumpusSolver:
     walls: set
     visited: set
 
-    def __init__(self, wumpus_amt: int):
+    def __init__(self, wrld: Map):
         self.solver = z3.Solver()
         self.felt_stench = dict()
         self.felt_breeze = dict()
@@ -19,7 +20,7 @@ class wumpusSolver:
         ### THE FOLLOWING CONDITION SHOULDN'T BE ADDED IF THE ADVENTURER DOESN'T KNOW HOW MANY WUMPUSES ARE IN THE DUNGEON ###
         h, w = wrld.shape
         all_w = [z3.Bool(f"w_{x}_{y}") for x in range(w) for y in range(h)]
-        self.solver.add(z3.AtMost(*all_w, wumpus_amt))
+        self.solver.add(z3.AtMost(*all_w, len(wrld.wumpus_list)))
         
 
     def logPosition(self, wrld: Map, sensations: set) -> None:
@@ -48,7 +49,7 @@ class wumpusSolver:
 
         stench_key = f"s_{adventurer.position[0]}_{adventurer.position[1]}"
         self.solver.add(z3.Bool(stench_key) == z3.Or([z3.Bool(f"w_{p[0]}_{p[1]}") for p in viable_neighbors]))
-        if EnvironmentMessage.stench.value in sensations:
+        if EnvironmentMessage.wumpus.value in sensations:
             self.felt_stench[adventurer.position] = z3.Bool(stench_key)
             self.solver.add(z3.Bool(stench_key))
         else:
@@ -118,3 +119,105 @@ class wumpusSolver:
         is_wumpus =  self.noWumpus(position)
         is_pit = self.noPit(position)
         return is_wumpus and is_pit
+
+class Navigator:
+    solver: wumpusSolver
+    wrld: Map
+
+    moves_stack: list
+    moves_counter: int
+    is_solved: bool
+
+    def __init__(self, solver: wumpusSolver, wrld: Map):
+        self.solver = solver
+        self.wrld = wrld
+
+        self.solver.logPosition(self.wrld, self.wrld.adventurer.sensations)
+        self.moves_stack = []
+        self.moves_counter = 0
+        self.is_solved = False
+
+    def checkInFront(self, adv: Adventurer) -> bool:
+        adjacent = adv.getAdjacent()
+        next_pos = adjacent[adv.getFacingDirection()]
+        no_wall = next_pos not in self.solver.walls
+        is_safe = self.solver.isSafe(next_pos)
+
+        return (no_wall and is_safe)
+
+    def unrollMovesStack(self) -> None:
+        clean_path = []
+        for move in self.moves_stack:
+            clean_path.append(OppositeDirections[move].value)
+            if len(clean_path) != 0 and move == clean_path[-1]:
+                clean_path.pop()
+        #clean_path.reverse()
+        self.moves_stack = clean_path
+
+    def backtrackToExit(self) -> None:
+        # The solver isn't used since all visited cells are safe for sure
+        adv = self.wrld.adventurer
+
+        while EnvironmentMessage.exit_loc.value not in adv.sensations:
+            next_move = self.moves_stack.pop()
+            while adv.getFacingDirection() != next_move:
+                if adv.facing[1][0] != next_move:
+                    direction = "left"
+                else:
+                    direction = "right"
+                self.wrld.rotate(direction)
+                self.moves_counter += 1
+                print(f"NAVIGATOR: Rotated {direction}:\t\tTotal moves: {self.moves_counter}")
+
+            self.wrld.advance()
+            self.moves_counter += 1
+            print(f"NAVIGATOR: Advanced {adv.getFacingDirection()}:\t\tTotal moves: {self.moves_counter}")
+            assert(EnvironmentMessage.death.value not in adv.sensations)
+        print("Adventurer exited succesfully!")
+        self.is_solved = True
+        
+
+
+    def takeOneStep(self) -> None:
+        adv = self.wrld.adventurer
+        if adv.hasGold():
+            self.unrollMovesStack()
+            self.backtrackToExit()
+            return
+            
+        # if I know there is a wall, or if it could be dangerous, I have to change direction
+        # Evaluate all adjacent cells and choose a viable one
+        adjacent = adv.getAdjacent()
+        viable_directions = []
+        for k, v in adjacent.items():
+            no_wall = v not in self.solver.walls
+            is_safe = self.solver.isSafe(v)
+            if no_wall and is_safe:
+                viable_directions.append(k)
+
+        print(f"NAVIGATOR: Viable directions are: {viable_directions}")
+        while adv.getFacingDirection() not in viable_directions:
+            if adv.facing[1][0] not in viable_directions:
+                direction = "left"
+            else:
+                direction = "right"
+            self.wrld.rotate(direction)
+            self.moves_counter += 1
+            print(f"NAVIGATOR: Rotated {direction}:\t\tTotal moves: {self.moves_counter}")
+
+        self.wrld.advance()
+        self.moves_counter += 1
+        print(f"NAVIGATOR: Advanced {adv.getFacingDirection()}:\t\tTotal moves: {self.moves_counter}")
+
+        assert(EnvironmentMessage.death.value not in adv.sensations)
+
+        self.solver.logPosition(self.wrld, adv.sensations)
+        if EnvironmentMessage.gold.value in adv.sensations:
+            self.wrld.takeGold(adv.position[0], adv.position[1])
+            print("Adventurer has taken the gold!")
+        self.moves_stack.append(adv.getFacingDirection())
+
+    def navigateDungeon(self) -> None:
+        while not self.is_solved:
+            self.takeOneStep() 
+

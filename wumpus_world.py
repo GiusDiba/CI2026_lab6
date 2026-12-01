@@ -143,6 +143,7 @@ class Map():
         self.board[row][col].removeEffect(EnvironmentMessage.gold.value, 1)
         for r in removed:
             self.gold_list.remove(r)
+        self.adventurer.takeGold()
         self.sense()
 
     def shoot(self):
