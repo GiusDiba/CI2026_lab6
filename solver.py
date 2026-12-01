@@ -38,14 +38,14 @@ class wumpusSolver:
         self.solver.add(z3.AtMost(*all_w, 1))
 
         # CURRENTLY USELESS
-        if EnvironmentMessage.wall.value in sensations:
-            wall_pos = adjacent[adventurer.getFacingDirection()]
-            self.walls.add(wall_pos)
+        #if EnvironmentMessage.wall.value in sensations:
+        #    wall_pos = adjacent[adventurer.getFacingDirection()]
+        #    self.walls.add(wall_pos)
 
         viable_neighbors = []
         for k, pos in adjacent.items():
-            if (pos[0] >= 0) and (pos[1] >= 0) and (pos[0] < wrld.shape[1]) and (pos[1] < wrld.shape[0]):
-                viable_neighbors.append(pos)
+            #if (pos[0] >= 0) and (pos[1] >= 0) and (pos[0] < wrld.shape[1]) and (pos[1] < wrld.shape[0]):
+            viable_neighbors.append(pos)
 
         stench_key = f"s_{adventurer.position[0]}_{adventurer.position[1]}"
         self.solver.add(z3.Bool(stench_key) == z3.Or([z3.Bool(f"w_{p[0]}_{p[1]}") for p in viable_neighbors]))
@@ -62,6 +62,17 @@ class wumpusSolver:
             self.solver.add(z3.Bool(breeze_key))
         else:
             self.solver.add(z3.Not(z3.Bool(breeze_key)))
+
+        # If I hit a wall, i have to mark the facing cell as a wall
+        # otherwise, I have to mark the current cell as "not being a wall" 
+        forward = adjacent[adventurer.getFacingDirection()]
+        wall_key = f"#_{forward[0]}_{forward[1]}"
+        no_wall_key = f"#_{adventurer.position[0]}_{adventurer.position[1]}"
+        if EnvironmentMessage.wall.value in sensations:
+            self.walls.add(forward)
+            self.solver.add(z3.Bool(wall_key))
+        else:
+            self.solver.add(z3.Not(z3.Bool(no_wall_key)))
 
     def noWumpus(self, position: tuple[int, int]) -> bool:
         safe = True
@@ -115,6 +126,32 @@ class wumpusSolver:
 
         return safe
 
+    def noWall(self, position: tuple[int, int]) -> bool:
+        no_wall = True
+        self.solver.push()
+        wall = z3.Bool(f"#_{position[0]}_{position[1]}")
+        self.solver.add(wall)
+        if self.solver.check() != z3.sat:
+            self.solver.pop()
+            self.solver.add(z3.Not(wall))
+            print(f"SOLVER: There can't be a wall in {position}")
+        else:
+            self.solver.pop()
+
+        not_wall = z3.Not(wall)
+        self.solver.push()
+        self.solver.add(not_wall)
+        if self.solver.check() == z3.unsat:
+            print(f"SOLVER: It's proven for the wall to be in {position}")
+            self.solver.pop()
+            self.solver.add(wall)
+            no_wall = False
+        else:
+            self.solver.pop()
+
+        return no_wall
+        
+
     def isSafe(self, position: tuple[int]) -> bool:
         is_wumpus =  self.noWumpus(position)
         is_pit = self.noPit(position)
@@ -137,13 +174,12 @@ class Navigator:
         self.moves_counter = 0
         self.is_solved = False
 
-    def checkInFront(self, adv: Adventurer) -> bool:
-        adjacent = adv.getAdjacent()
-        next_pos = adjacent[adv.getFacingDirection()]
-        no_wall = next_pos not in self.solver.walls
-        is_safe = self.solver.isSafe(next_pos)
-
-        return (no_wall and is_safe)
+    #def checkInFront(self, adv: Adventurer) -> bool:
+    #    adjacent = adv.getAdjacent()
+    #    next_pos = adjacent[adv.getFacingDirection()]
+    #    no_wall = next_pos not in self.solver.walls
+    #    is_safe = self.solver.isSafe(next_pos)
+    #    return (no_wall and is_safe)
 
     def unrollMovesStack(self) -> None:
         clean_path = []
@@ -151,7 +187,6 @@ class Navigator:
             clean_path.append(OppositeDirections[move].value)
             if len(clean_path) != 0 and move == clean_path[-1]:
                 clean_path.pop()
-        #clean_path.reverse()
         self.moves_stack = clean_path
 
     def backtrackToExit(self) -> None:
@@ -190,7 +225,7 @@ class Navigator:
         adjacent = adv.getAdjacent()
         viable_directions = []
         for k, v in adjacent.items():
-            no_wall = v not in self.solver.walls
+            no_wall = self.solver.noWall(v)
             is_safe = self.solver.isSafe(v)
             if no_wall and is_safe:
                 viable_directions.append(k)
