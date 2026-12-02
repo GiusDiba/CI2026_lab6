@@ -149,8 +149,8 @@ class Map():
     def shoot(self):
         eff = MovesEffects[self.adventurer.getFacingDirection()].value
         row = self.adventurer.position[0] + eff[0]
-        col = self.adventurer.positino[1] + eff[1]
-        slayWumpus(row, col)
+        col = self.adventurer.position[1] + eff[1]
+        self.slayWumpus(row, col)
 
     def slayWumpus(self, row: int, col: int):
         wum = self.removeEntities(Wumpus, row, col)
@@ -165,6 +165,7 @@ class Map():
             for row in self.board:
                 for cell in row:
                     cell.deleteEffect(EnvironmentMessage.wumpus.value)
+                    cell.deleteEffect(EnvironmentMessage.death.value)
 
             # TODO in LCS
             #for _, prox in self.adventurer.memory.items():

@@ -9,6 +9,8 @@ class wumpusSolver:
     felt_breeze: dict
     walls: set
     visited: set
+    all_w: list
+    wumpus_is_dead: bool
 
     def __init__(self, wrld: Map):
         self.solver = z3.Solver()
@@ -16,11 +18,12 @@ class wumpusSolver:
         self.felt_breeze = dict()
         self.walls = set()
         self.visited = set()
+        self.wumpus_is_dead = False
 
         ### THE FOLLOWING CONDITION SHOULDN'T BE ADDED IF THE ADVENTURER DOESN'T KNOW HOW MANY WUMPUSES ARE IN THE DUNGEON ###
         h, w = wrld.shape
-        all_w = [z3.Bool(f"w_{x}_{y}") for x in range(w) for y in range(h)]
-        self.solver.add(z3.AtMost(*all_w, len(wrld.wumpus_list)))
+        self.all_w = [z3.Bool(f"w_{x}_{y}") for x in range(w) for y in range(h)]
+        self.solver.add(z3.AtMost(*self.all_w, len(wrld.wumpus_list)))
         
 
     def logPosition(self, wrld: Map, sensations: set) -> None:
@@ -37,13 +40,14 @@ class wumpusSolver:
         for k, pos in adjacent.items():
             viable_neighbors.append(pos)
 
-        stench_key = f"s_{adventurer.position[0]}_{adventurer.position[1]}"
-        self.solver.add(z3.Bool(stench_key) == z3.Or([z3.Bool(f"w_{p[0]}_{p[1]}") for p in viable_neighbors]))
-        if EnvironmentMessage.wumpus.value in sensations:
-            self.felt_stench[adventurer.position] = z3.Bool(stench_key)
-            self.solver.add(z3.Bool(stench_key))
-        else:
-            self.solver.add(z3.Not(z3.Bool(stench_key)))
+        if not self.wumpus_is_dead:
+            stench_key = f"s_{adventurer.position[0]}_{adventurer.position[1]}"
+            self.solver.add(z3.Bool(stench_key) == z3.Or([z3.Bool(f"w_{p[0]}_{p[1]}") for p in viable_neighbors]))
+            if EnvironmentMessage.wumpus.value in sensations:
+                self.felt_stench[adventurer.position] = z3.Bool(stench_key)
+                self.solver.add(z3.Bool(stench_key))
+            else:
+                self.solver.add(z3.Not(z3.Bool(stench_key)))
 
         breeze_key = f"b_{adventurer.position[0]}_{adventurer.position[1]}"
         self.solver.add(z3.Bool(breeze_key) == z3.Or([z3.Bool(f"p_{p[0]}_{p[1]}") for p in viable_neighbors]))
@@ -66,8 +70,11 @@ class wumpusSolver:
             self.solver.add(z3.Not(z3.Bool(f"p_{forward[0]}_{forward[1]}")))
         
         self.solver.add(z3.Not(z3.Bool(no_wall_key)))
+        assert self.solver.check() == z3.sat
 
     def noWumpus(self, position: tuple[int, int]) -> bool:
+        if self.wumpus_is_dead:
+            return True
         safe = True
         self.solver.push()
         wumpus = z3.Bool(f"w_{position[0]}_{position[1]}")
@@ -75,10 +82,11 @@ class wumpusSolver:
         if self.solver.check() == z3.sat:
             print(f"SOLVER: There could be a Wumpus in {position}")
             safe = False
+            self.solver.pop()
         else:
             print(f"SOLVER: The Wumpus cannot be in {position}")
-        
-        self.solver.pop()
+            self.solver.pop()
+            #self.solver.add(z3.Not(wumpus)) 
 
         if not safe:
             not_wumpus = z3.Not(wumpus)
@@ -90,8 +98,24 @@ class wumpusSolver:
                 self.solver.add(wumpus)
             else:
                 self.solver.pop()
-
+        assert self.solver.check() == z3.sat
         return safe
+
+    def isWumpusCertain(self, position: tuple[int, int]) -> bool:
+        wumpus = z3.Bool(f"w_{position[0]}_{position[1]}")
+        not_wumpus = z3.Not(wumpus)
+        self.solver.push()
+        self.solver.add(not_wumpus)
+        if self.solver.check() == z3.unsat:
+            print(f"SOLVER: It's proven for the wumpus to be in {position}")
+            self.solver.pop()
+            self.solver.add(wumpus)
+            assert self.solver.check() == z3.sat
+            return True
+        else:
+            self.solver.pop()
+            assert self.solver.check() == z3.sat
+            return False
 
     def noPit(self, position: tuple[int, int]) -> bool:
         safe = True
@@ -101,10 +125,11 @@ class wumpusSolver:
         if self.solver.check() == z3.sat:
             print(f"SOLVER: There could be a pit in {position}")
             safe = False
+            self.solver.pop()
         else:
             print(f"SOLVER: The pit cannot be in {position}")
-        
-        self.solver.pop()
+            self.solver.pop()
+            #self.solver.add(z3.Not(pit))     
 
         if not safe:
             not_pit = z3.Not(pit)
@@ -116,7 +141,7 @@ class wumpusSolver:
                 self.solver.add(pit)
             else:
                 self.solver.pop()
-
+        assert self.solver.check() == z3.sat
         return safe
 
     def noWall(self, position: tuple[int, int]) -> bool:
@@ -126,7 +151,7 @@ class wumpusSolver:
         self.solver.add(wall)
         if self.solver.check() != z3.sat:
             self.solver.pop()
-            self.solver.add(z3.Not(wall))
+            #self.solver.add(z3.Not(wall))
             print(f"SOLVER: There can't be a wall in {position}")
         else:
             self.solver.pop()
@@ -137,18 +162,30 @@ class wumpusSolver:
         if self.solver.check() == z3.unsat:
             print(f"SOLVER: It's proven for the wall to be in {position}")
             self.solver.pop()
-            self.solver.add(wall)
+            #self.solver.add(wall)
             no_wall = False
         else:
             self.solver.pop()
-
+        assert self.solver.check() == z3.sat
         return no_wall
         
 
-    def isSafe(self, position: tuple[int]) -> bool:
-        is_wumpus =  self.noWumpus(position)
-        is_pit = self.noPit(position)
-        return is_wumpus and is_pit
+    def isSafe(self, position: tuple[int, int]) -> bool:
+        no_wumpus =  self.noWumpus(position)
+        no_pit = self.noPit(position)
+        assert self.solver.check() == z3.sat
+        return no_wumpus and no_pit
+
+    def setUnfeasibleWumpus(self, position: tuple[int, int]) -> None:
+        self.solver.add(z3.Not(z3.Bool(f"w_{position[0]}_{position[1]}")))
+        assert self.solver.check() == z3.sat
+
+
+    def slayWumpus(self) -> None:
+        self.wumpus_is_dead = True
+
+        
+
 
 class Navigator:
     solver: wumpusSolver
@@ -158,6 +195,15 @@ class Navigator:
     moves_counter: int
     is_solved: bool
 
+    # I have to find out when I get stuck:
+    # Whenever I end up in a cell, I log all visited cells up to that point
+    # If the set of visited cells doesn't change, it means I'm not exploring, therefore I'm stuck.
+    # If I'm stuck and I feel stench, I turn towards a direction where I know the wupus could be and shoot.
+    # If I feel a scream, I've succesfully killed the wumpus, and I don't have to worry.
+    # Otherwise, I can mark the facing cell as a "no wumpus" cell
+    memory_log: dict
+    is_stuck: bool
+
     def __init__(self, solver: wumpusSolver, wrld: Map):
         self.solver = solver
         self.wrld = wrld
@@ -166,6 +212,8 @@ class Navigator:
         self.moves_stack = []
         self.moves_counter = 0
         self.is_solved = False
+        self.memory_log = dict()
+        self.is_stuck = False
 
     def unrollMovesStack(self) -> None:
         clean_path = []
@@ -198,6 +246,46 @@ class Navigator:
         print("Adventurer exited succesfully!")
         self.is_solved = True
         
+    def shoot(self, adjacent: dict) -> None:
+        # Do I know if the wumpus is certainly in an adjacent cell?
+        direction = ""
+        found = False
+        for k, v in adjacent.items():
+            if self.solver.isWumpusCertain(v):
+                direction = k
+                found = True
+                break
+
+        # ... If not, pick a cell in which the wumpus could be
+        if not found:
+            for k, v in adjacent.items():
+                if not self.solver.noWumpus(v):
+                    direction = k
+                    break
+
+        # once the direction is known, turn towards it and shoot
+        adv = self.wrld.adventurer
+        while adv.getFacingDirection() != direction:
+            if adv.facing[1][0] != direction:
+                turning_direction = "left"
+            else:
+                turning_direction = "right"
+            self.wrld.rotate(turning_direction)
+            self.moves_counter += 1
+            print(f"NAVIGATOR: Rotated {direction}:\t\tTotal moves: {self.moves_counter}")
+
+        print(f"NAVIGATOR: Shooting!")
+        self.wrld.shoot()
+        self.moves_counter += 1
+
+        if EnvironmentMessage.scream.value in adv.sensations:
+            self.solver.slayWumpus()
+        
+        # Wether I've killed the Wumpus or not, the cell in front of me surely doesn't contain it
+        self.solver.setUnfeasibleWumpus(adjacent[direction])
+
+        self.is_stuck = False
+        self.solver.logPosition(self.wrld, adv.sensations)
 
 
     def takeOneStep(self) -> None:
@@ -218,6 +306,11 @@ class Navigator:
                 viable_directions.append(k)
 
         print(f"NAVIGATOR: Viable directions are: {viable_directions}")
+
+        if self.is_stuck and EnvironmentMessage.wumpus.value in adv.sensations:
+            self.shoot(adjacent)
+            return
+        assert len(viable_directions) != 0
         while adv.getFacingDirection() not in viable_directions:
             if adv.facing[1][0] not in viable_directions:
                 direction = "left"
@@ -232,6 +325,12 @@ class Navigator:
         print(f"NAVIGATOR: Advanced {adv.getFacingDirection()}:\t\tTotal moves: {self.moves_counter}")
 
         assert(EnvironmentMessage.death.value not in adv.sensations)
+
+        if adv.position in self.memory_log.keys() and self.memory_log[adv.position] == adv.memory.keys():
+            self.is_stuck = True
+        else:
+            self.memory_log[adv.position] = adv.memory.keys()
+            self.is_stuck = False
 
         self.solver.logPosition(self.wrld, adv.sensations)
         if EnvironmentMessage.gold.value in adv.sensations:
