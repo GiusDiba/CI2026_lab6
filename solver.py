@@ -33,10 +33,6 @@ class wumpusSolver:
         cur_pos = z3.Not(z3.Bool(f"p_{adventurer.position[0]}_{adventurer.position[1]}"))
         self.solver.add(cur_pos)
 
-        h, w = wrld.shape
-        all_w = [z3.Bool(f"w_{x}_{y}") for x in range(w) for y in range(h)]
-        self.solver.add(z3.AtMost(*all_w, 1))
-
         viable_neighbors = []
         for k, pos in adjacent.items():
             viable_neighbors.append(pos)
@@ -65,8 +61,11 @@ class wumpusSolver:
         if EnvironmentMessage.wall.value in sensations:
             self.walls.add(forward)
             self.solver.add(z3.Bool(wall_key))
-        else:
-            self.solver.add(z3.Not(z3.Bool(no_wall_key)))
+            # There can't be pits or wumpuses in a wall
+            self.solver.add(z3.Not(z3.Bool(f"w_{forward[0]}_{forward[1]}")))
+            self.solver.add(z3.Not(z3.Bool(f"p_{forward[0]}_{forward[1]}")))
+        
+        self.solver.add(z3.Not(z3.Bool(no_wall_key)))
 
     def noWumpus(self, position: tuple[int, int]) -> bool:
         safe = True
@@ -171,9 +170,10 @@ class Navigator:
     def unrollMovesStack(self) -> None:
         clean_path = []
         for move in self.moves_stack:
-            clean_path.append(OppositeDirections[move].value)
             if len(clean_path) != 0 and move == clean_path[-1]:
                 clean_path.pop()
+            else:
+                clean_path.append(OppositeDirections[move].value)
         self.moves_stack = clean_path
 
     def backtrackToExit(self) -> None:
@@ -237,7 +237,8 @@ class Navigator:
         if EnvironmentMessage.gold.value in adv.sensations:
             self.wrld.takeGold(adv.position[0], adv.position[1])
             print("Adventurer has taken the gold!")
-        self.moves_stack.append(adv.getFacingDirection())
+        if EnvironmentMessage.wall.value not in adv.sensations:
+            self.moves_stack.append(adv.getFacingDirection())
 
     def navigateDungeon(self) -> None:
         while not self.is_solved:
