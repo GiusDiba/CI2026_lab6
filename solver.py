@@ -1,6 +1,6 @@
 from entities import EnvironmentMessage, MovesEffects, Directions, OppositeDirections, Adventurer
 from wumpus_world import Map
-from random import choice
+from random import choice, sample
 import z3
 # TODO: Add condition to shoot the wumpus
 class wumpusSolver:
@@ -298,12 +298,12 @@ class Navigator:
         # if I know there is a wall, or if it could be dangerous, I have to change direction
         # Evaluate all adjacent cells and choose a viable one
         adjacent = adv.getAdjacent()
-        viable_directions = []
+        viable_directions = set()
         for k, v in adjacent.items():
             no_wall = self.solver.noWall(v)
             is_safe = self.solver.isSafe(v)
             if no_wall and is_safe:
-                viable_directions.append(k)
+                viable_directions.add(k)
 
         print(f"NAVIGATOR: Viable directions are: {viable_directions}")
 
@@ -311,14 +311,18 @@ class Navigator:
             self.shoot(adjacent)
             return
         assert len(viable_directions) != 0
-        while adv.getFacingDirection() not in viable_directions:
-            if adv.facing[1][0] not in viable_directions:
-                direction = "left"
+
+        # I should prefer going in an unexplored cell, rather than an already visited one:
+        not_visited = viable_directions - set(adv.memory.keys())
+        direction = sample(list(not_visited), 1)[0] if len(not_visited) != 0 else sample(list(viable_directions), 1) # This way I'm chosing a viable direction at random
+        while adv.getFacingDirection() != direction:
+            if adv.facing[1][0] != direction:
+                turning_direction = "left"
             else:
-                direction = "right"
-            self.wrld.rotate(direction)
+                turning_direction = "right"
+            self.wrld.rotate(turning_direction)
             self.moves_counter += 1
-            print(f"NAVIGATOR: Rotated {direction}:\t\tTotal moves: {self.moves_counter}")
+            print(f"NAVIGATOR: Rotated {turning_direction}:\t\tTotal moves: {self.moves_counter}")
 
         self.wrld.advance()
         self.moves_counter += 1
